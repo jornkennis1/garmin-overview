@@ -130,6 +130,22 @@ def day_notes(start: date, end: date) -> list[str]:
     return [f"- {r.kind}: {r.text or ''} ({r.date}{' – ' + r.end_date if r.end_date else ''})" for r in n.itertuples()]
 
 
+def data_status() -> str:
+    """One line on how fresh the database is, so stale or wrong data shows up in Claude's answer."""
+    try:
+        conn = connect()
+        try:
+            last_act = conn.execute("SELECT MAX(day) FROM v_activities").fetchone()[0]
+            row = conn.execute("SELECT value FROM sync_state WHERE key = 'last_sync'").fetchone()
+        finally:
+            conn.close()
+    except (RuntimeError, sqlite3.Error) as e:
+        return f"_Data status: {e}_"
+    return (f"_Data status: today {date.today()}, last sync {row[0] if row else 'unknown'}, latest activity "
+            f"{last_act or 'none'}, database {config.DB_PATH}. If this is older than the user expects, tell them "
+            f"to sync, or check that Claude Desktop runs the mcp_server.py of the same folder as the dashboard._")
+
+
 def pct(a, b) -> str:
     return f"{100 * a / b:.0f}%" if b else "–"
 
@@ -164,7 +180,7 @@ def tool_training_summary(args: dict) -> str:
     if notes:
         out += ["", "## Notes (injury / illness / holiday)", *notes]
     if cur.empty:
-        return "\n".join(out + ["", "No activities in this period."])
+        return "\n".join(out + ["", "No activities in this period.", data_status()])
 
     by_tag = (cur.groupby("tag")
               .agg(hours=("hours", "sum"), sessions=("activity_id", "count"), load=("load", "sum"),
@@ -203,7 +219,7 @@ def tool_training_summary(args: dict) -> str:
                 f"- Fitness (CTL, 42-day load): {s['ctl']:.0f} → {e['ctl']:.0f}",
                 f"- Fatigue (ATL, 7-day load): {s['atl']:.0f} → {e['atl']:.0f}",
                 f"- Form (TSB = CTL − ATL): {e['tsb']:+.0f} at end of period"]
-    return "\n".join(out)
+    return "\n".join(out + ["", data_status()])
 
 
 def tool_recovery_summary(args: dict) -> str:
@@ -266,7 +282,7 @@ def tool_list_activities(args: dict) -> str:
         "extra_tags": a.get("extra_tags"), "tag_source": a["tag_source"], "sport": a["sport_type"], "name": a["name"], "time": a["duration_s"].map(hm),
         "km": (a["distance_m"] / 1000).round(1), "climb_m": a["elev_gain_m"], "avg_hr": a["avg_hr"],
         "load": a["load"], "easy_min": (a["easy_s"] / 60).round(0), "hard_min": (a["hard_s"] / 60).round(0),
-        "laps": a["n_laps"]}))
+        "laps": a["n_laps"]})) + "\n" + data_status()
 
 
 def tool_get_activity(args: dict) -> str:
